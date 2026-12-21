@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Environment and secrets (never commit these)
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Docker volumes / local data
+pgdata/
