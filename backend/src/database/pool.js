@@ -1,14 +1,11 @@
-import 'dotenv/config';
 import pg from 'pg';
+import { env } from '../config/env.js';
+import { logger } from '../utils/logger.js';
 
 const { Pool } = pg;
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL is not set. Copy backend/.env.example to backend/.env.');
-}
-
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: env.DATABASE_URL,
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
@@ -16,7 +13,7 @@ const pool = new Pool({
 
 // An idle client erroring (for example, the database restarting) must not crash the process.
 pool.on('error', (err) => {
-  console.error('Unexpected error on idle database client:', err.message);
+  logger.error({ err }, 'Unexpected error on idle database client');
 });
 
 export default pool;
