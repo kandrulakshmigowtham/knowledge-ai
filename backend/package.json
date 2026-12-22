@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/server.js",
   "scripts": {
-    "dev": "node --watch src/server.js | pino-pretty",
+    "dev": "node --watch-path=./src src/server.js | pino-pretty",
     "start": "node src/server.js",
     "test": "vitest run",
     "db:migrate": "node src/database/migrate.js",

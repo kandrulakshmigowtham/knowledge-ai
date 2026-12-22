@@ -20,6 +20,11 @@ export function createApp() {
         res.setHeader('X-Request-Id', id);
         return id;
       },
+      // Keep request logs short: no headers, just what is needed to trace a request.
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, url: req.url }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
     })
   );
   app.use(helmet());
