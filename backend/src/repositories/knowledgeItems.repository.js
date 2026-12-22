@@ -33,6 +33,14 @@ export async function createItem({ title, sourceType, originalContent, sourceUrl
   return mapSummary(rows[0]);
 }
 
+export async function findItemBySourceUrl(sourceUrl) {
+  const { rows } = await pool.query(
+    'SELECT id FROM knowledge_items WHERE source_url = $1 LIMIT 1',
+    [sourceUrl]
+  );
+  return rows[0] ?? null;
+}
+
 export async function listItems({ limit, offset, status, sourceType, q }) {
   const conditions = [];
   const params = [];
