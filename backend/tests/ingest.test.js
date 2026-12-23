@@ -34,7 +34,7 @@ describe('POST /ingest (note)', () => {
       .post('/ingest')
       .send({ type: 'note', title: '  My   idea ', content: 'Line one\r\n\r\n\r\n\r\nLine two  ' });
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(202);
     expect(res.body.data).toEqual({
       id: ID,
       title: 'My idea',
@@ -131,7 +131,7 @@ describe('POST /ingest (url)', () => {
       .post('/ingest')
       .send({ type: 'url', url: '  https://example.com/guide#section ' });
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(202);
     expect(res.body.data).toEqual({
       id: ID,
       title: 'Example Domain Guide',

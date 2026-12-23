@@ -38,6 +38,19 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - A failed fetch returns an error and stores nothing, so the library only shows items that were fetched successfully
 - Known limits: pages that render content with JavaScript return `NO_CONTENT`; charset comes from the HTTP header only (no `<meta charset>` sniffing)
 
+### Asynchronous processing (job queue)
+- No message broker: a PostgreSQL table (`ingestion_jobs`) is the queue and an in-process worker polls it (every 1 s by default). Saving an item and creating its job happen in one transaction, so an item can never be saved without a job
+- Claiming uses `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)`, so two workers can never take the same job. Tested with 10 parallel claims for 5 jobs against a real PostgreSQL
+- Job and item statuses: `pending` -> `processing` -> `completed` or `failed`. While a failed attempt waits for its retry, the item goes back to `pending` and shows the reason in `error_message`
+- Retries: up to 3 attempts, waiting 5 s then 10 s (doubling). Errors marked non-retryable (item deleted, item has no content) fail immediately. A partial unique index allows one active job per item
+- What the user sees: only messages written on purpose (`JobError`, `AppError`) are stored in `error_message`; any other error becomes "Processing failed. Please try again later." and the detail stays in `ingestion_jobs.last_error` and the logs
+- Crash recovery: jobs stuck in `processing` longer than 10 minutes are re-queued (or failed if attempts are used up). At startup the worker re-queues anything left in `processing` straight away, which assumes a single backend instance (documented limitation)
+- The worker runs one job at a time, skips polling while a long job is running, and graceful shutdown waits for the job in progress before closing the database pool
+- `POST /ingest` now returns 202 Accepted. New endpoints: `DELETE /items/:id` (chunks and jobs are removed by cascade) and `POST /items/:id/retry` (failed items only; 409 otherwise)
+- `processItem` currently only checks that the item exists and has content. Chunking (Stage 8) and embeddings (Stage 10) plug in there. Items marked `completed` before Stage 10 have no vectors yet, so Stage 10 adds a re-index step
+- Migration 003 also queues items saved in Stages 5-6 that were still `pending`
+- Tests: worker logic with fakes (retry delays, permanent failure, error hiding, DB failures, shutdown); `tests/integration/jobs.integration.test.js` runs the queue SQL against a real PostgreSQL in a temporary schema when `TEST_DATABASE_URL` is set, and is skipped otherwise
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -47,3 +60,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Express foundation: config, logging, validation middleware, error handling, graceful shutdown, first tests
 - [x] Text-note ingestion: `POST /ingest`, `GET /items`, `GET /items/:id`, with tests
 - [x] Secure URL ingestion: SSRF protection, redirect validation, Cheerio extraction, duplicate detection
+- [x] Asynchronous ingestion: job table, worker with retries and crash recovery, statuses, delete and retry endpoints

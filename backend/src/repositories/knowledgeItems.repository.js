@@ -1,4 +1,6 @@
 import pool from '../database/pool.js';
+import { env } from '../config/env.js';
+import { enqueueJob } from './ingestionJobs.repository.js';
 
 // Columns returned for list views and create responses (no large original_content).
 const SUMMARY_COLUMNS = `id, title, source_type, source_url, status, error_message,
@@ -23,14 +25,27 @@ function escapeLike(value) {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 
+// Saves an item and queues its background processing job in one transaction,
+// so an item can never be saved without a job.
 export async function createItem({ title, sourceType, originalContent, sourceUrl, metadata }) {
-  const { rows } = await pool.query(
-    `INSERT INTO knowledge_items (title, source_type, original_content, source_url, metadata)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING ${SUMMARY_COLUMNS}`,
-    [title, sourceType, originalContent, sourceUrl, JSON.stringify(metadata ?? {})]
-  );
-  return mapSummary(rows[0]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `INSERT INTO knowledge_items (title, source_type, original_content, source_url, metadata)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING ${SUMMARY_COLUMNS}`,
+      [title, sourceType, originalContent, sourceUrl, JSON.stringify(metadata ?? {})]
+    );
+    await enqueueJob(client, rows[0].id, env.JOB_MAX_ATTEMPTS);
+    await client.query('COMMIT');
+    return mapSummary(rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function findItemBySourceUrl(sourceUrl) {
@@ -84,4 +99,45 @@ export async function getItemById(id) {
   );
   if (rows.length === 0) return null;
   return { ...mapSummary(rows[0]), originalContent: rows[0].original_content };
+}
+
+// Deletes an item. Its chunks and jobs are removed by ON DELETE CASCADE.
+export async function deleteItem(id) {
+  const { rowCount } = await pool.query('DELETE FROM knowledge_items WHERE id = $1', [id]);
+  return rowCount > 0;
+}
+
+// Queues a failed item for another round of processing.
+// Returns 'queued', 'not_found' or 'not_failed'.
+export async function retryItem(id) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { rows } = await client.query(
+      'SELECT status FROM knowledge_items WHERE id = $1 FOR UPDATE',
+      [id]
+    );
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return 'not_found';
+    }
+    if (rows[0].status !== 'failed') {
+      await client.query('ROLLBACK');
+      return 'not_failed';
+    }
+
+    await client.query(
+      "UPDATE knowledge_items SET status = 'pending', error_message = NULL WHERE id = $1",
+      [id]
+    );
+    await enqueueJob(client, id, env.JOB_MAX_ATTEMPTS);
+    await client.query('COMMIT');
+    return 'queued';
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }

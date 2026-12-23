@@ -2,12 +2,32 @@ import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
 import { createApp } from './app.js';
 import pool from './database/pool.js';
+import * as ingestionJobs from './repositories/ingestionJobs.repository.js';
+import { processItem } from './services/processing.service.js';
+import { createIngestionWorker } from './worker/ingestionWorker.js';
 
 const app = createApp();
+
+const worker = createIngestionWorker({
+  jobs: ingestionJobs,
+  processItem,
+  logger,
+  settings: {
+    pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
+    retryBaseSeconds: env.JOB_RETRY_BASE_SECONDS,
+    lockTimeoutSeconds: env.JOB_LOCK_TIMEOUT_SECONDS,
+  },
+});
 
 const server = app.listen(env.PORT, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, `Backend listening on http://localhost:${env.PORT}`);
 });
+
+if (env.WORKER_ENABLED) {
+  worker.start().catch((err) => logger.error({ err }, 'The ingestion worker failed to start'));
+} else {
+  logger.warn('WORKER_ENABLED is false: saved items will stay pending');
+}
 
 let shuttingDown = false;
 
@@ -16,12 +36,14 @@ function shutdown(signal) {
   shuttingDown = true;
   logger.info({ signal }, 'Shutting down');
 
-  // Stop accepting connections, let in-flight requests finish, then close the database pool.
+  // Stop accepting connections and let in-flight requests finish. Then wait for the job in
+  // progress, and only then close the database pool.
   server.close(async () => {
     try {
+      await worker.stop();
       await pool.end();
     } catch (err) {
-      logger.error({ err }, 'Error while closing the database pool');
+      logger.error({ err }, 'Error during shutdown');
     }
     process.exit(0);
   });
