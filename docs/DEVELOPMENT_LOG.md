@@ -61,6 +61,14 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - The worker now backs off when the database fails (2 s, 4 s, 8 s ... up to 30 s) instead of logging an error every second. Found when migration 003 had not been applied yet and the log filled with identical errors
 - Tests: chunker (size limit on several kinds of text, no words lost or reordered, overlap, boundaries, emoji, invalid options, 1 MB input); processing with mocked repositories; worker backoff with fake timers; `tests/integration/chunks.integration.test.js` against a real PostgreSQL (replace, rollback on failure, special characters, cascade delete, running twice)
 
+### Local AI (Ollama)
+- Ollama runs natively on Windows (not in Docker) and listens on `localhost:11434`. Models: `nomic-embed-text` for embeddings and `llama3.2:3b` for answers. The machine has no GPU, so everything runs on the CPU; the 1B variant of the chat model is the fallback if answers are too slow
+- All access goes through one small client (`clients/ollama.client.js`) so timeouts and error messages are handled in one place. Failures become `OllamaError` (HTTP 503) with codes `OLLAMA_UNAVAILABLE`, `OLLAMA_TIMEOUT`, `OLLAMA_MODEL_MISSING` and `OLLAMA_BAD_RESPONSE`. The messages say what to do ("ollama pull <model>") and never include addresses or raw error text. They are not `JobError`s, so the worker retries them if Ollama is temporarily down
+- Model names, address, vector size and timeouts are environment settings with defaults. `EMBEDDING_DIMENSIONS` (768) must match the `vector(768)` column; the check script fails with instructions if the model returns a different size, because a mismatch would otherwise show up later as a confusing database error
+- `npm run ollama:check` verifies in order: Ollama is running, both models are installed, the embedding vector size matches, related sentences score higher than unrelated ones, and the chat model answers. It exits with code 1 and a fix on any failure
+- The first request to each model is slow because the model is loaded into memory, so the default timeouts are generous (60 s embeddings, 180 s chat)
+- Tests: the client with a fake `fetch` (requests, every error type, invalid responses, no leaking of addresses); the check script was also run against a fake Ollama server for the success, wrong-size, missing-model and not-running cases. Real measurements (vector size, load and response times) are recorded below once run on the real machine
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -72,3 +80,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Secure URL ingestion: SSRF protection, redirect validation, Cheerio extraction, duplicate detection
 - [x] Asynchronous ingestion: job table, worker with retries and crash recovery, statuses, delete and retry endpoints
 - [x] Text chunking: paragraph/sentence-aware splitter with overlap, chunks stored per item, worker backs off on database errors
+- [x] Ollama client, settings and `npm run ollama:check` (real installation and model downloads done by hand)

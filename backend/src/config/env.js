@@ -20,6 +20,15 @@ const envSchema = z.object({
   JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
   JOB_RETRY_BASE_SECONDS: z.coerce.number().int().min(1).default(5),
   JOB_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(30).default(600),
+
+  // Local AI (Ollama). The first request after startup is slow because the model has to be
+  // loaded into memory, hence the generous timeouts on a CPU-only machine.
+  OLLAMA_BASE_URL: z.string().url().default('http://localhost:11434'),
+  OLLAMA_EMBEDDING_MODEL: z.string().min(1).default('nomic-embed-text'),
+  OLLAMA_CHAT_MODEL: z.string().min(1).default('llama3.2:3b'),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(768),
+  OLLAMA_EMBED_TIMEOUT_MS: z.coerce.number().int().min(1000).default(60000),
+  OLLAMA_CHAT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(180000),
 });
 
 const parsed = envSchema.safeParse(process.env);
