@@ -1,6 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import pino from 'pino';
-import { createIngestionWorker, retryDelaySeconds } from '../src/worker/ingestionWorker.js';
+import {
+  createIngestionWorker,
+  retryDelaySeconds,
+  databaseBackoffMs,
+} from '../src/worker/ingestionWorker.js';
 import { AppError } from '../src/utils/AppError.js';
 import { JobError } from '../src/utils/JobError.js';
 
@@ -185,6 +189,64 @@ describe('worker: database trouble', () => {
     jobs.claimNextJob.mockRejectedValue(new Error('database is down'));
 
     await expect(worker.runOnce()).resolves.toBe(0);
+  });
+});
+
+describe('databaseBackoffMs', () => {
+  it('is zero when nothing has failed', () => {
+    expect(databaseBackoffMs(0, 1000)).toBe(0);
+  });
+
+  it('doubles with every consecutive failure', () => {
+    expect([1, 2, 3, 4].map((n) => databaseBackoffMs(n, 1000))).toEqual([2000, 4000, 8000, 16000]);
+  });
+
+  it('never waits longer than 30 seconds', () => {
+    expect(databaseBackoffMs(5, 1000)).toBe(30000);
+    expect(databaseBackoffMs(50, 1000)).toBe(30000);
+  });
+});
+
+describe('worker: backing off while the database is down', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('polls less often while claiming fails, then resumes once it works again', async () => {
+    vi.useFakeTimers();
+    const { jobs, worker } = setup(); // polls every 20 ms
+    jobs.claimNextJob.mockRejectedValue(new Error('database is down'));
+
+    await worker.start();
+    await vi.advanceTimersByTimeAsync(120);
+
+    // Without backing off this would be about 7 attempts. Waits are 40 ms, then 80 ms.
+    expect(jobs.claimNextJob).toHaveBeenCalledTimes(3);
+
+    jobs.claimNextJob.mockReset();
+    jobs.claimNextJob.mockResolvedValueOnce(job(1)).mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(jobs.completeJob).toHaveBeenCalledTimes(1);
+
+    // Back to normal speed: polling every 20 ms again.
+    const callsBefore = jobs.claimNextJob.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(jobs.claimNextJob.mock.calls.length - callsBefore).toBeGreaterThanOrEqual(8);
+
+    await worker.stop();
+  });
+
+  it('does not pause polling when the queue is simply empty', async () => {
+    vi.useFakeTimers();
+    const { jobs, worker } = setup();
+    jobs.claimNextJob.mockResolvedValue(null);
+
+    await worker.start();
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(jobs.claimNextJob.mock.calls.length).toBeGreaterThanOrEqual(9);
+    await worker.stop();
   });
 });
 

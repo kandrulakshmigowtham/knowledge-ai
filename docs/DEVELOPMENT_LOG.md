@@ -51,6 +51,16 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - Migration 003 also queues items saved in Stages 5-6 that were still `pending`
 - Tests: worker logic with fakes (retry delays, permanent failure, error hiding, DB failures, shutdown); `tests/integration/jobs.integration.test.js` runs the queue SQL against a real PostgreSQL in a temporary schema when `TEST_DATABASE_URL` is set, and is skipped otherwise
 
+### Text chunking
+- Each item's text is split into chunks of at most 1000 characters (about 250 tokens) with 150 characters of overlap. One embedding per whole article would blur every topic together; small focused chunks match a question precisely, and the top few still fit in the small local model's prompt on a CPU-only machine (5 chunks is about 5000 characters)
+- The splitter (`utils/chunker.js`) prefers natural boundaries in this order: blank line (paragraph), line break, sentence end, word. Only text with no usable boundary (a very long unbroken string) is cut at a fixed length, and never between the two halves of an emoji
+- Overlap starts at a sentence boundary when it can, otherwise at a word boundary, so a chunk never begins in the middle of a word. It is only added where it fits inside the size limit
+- Chunks are stored by the worker (`processItem`). Re-processing an item replaces its chunks in one transaction, so running it twice is safe and a search never sees half an old set and half a new one
+- Migration 004 makes `knowledge_chunks.embedding` nullable: Stage 8 stores chunks, Stage 10 fills in the vectors. Searches must filter on `embedding IS NOT NULL`. A partial index finds chunks that still need an embedding
+- Items completed before this stage have no chunks. The Stage 10 re-index step covers them
+- The worker now backs off when the database fails (2 s, 4 s, 8 s ... up to 30 s) instead of logging an error every second. Found when migration 003 had not been applied yet and the log filled with identical errors
+- Tests: chunker (size limit on several kinds of text, no words lost or reordered, overlap, boundaries, emoji, invalid options, 1 MB input); processing with mocked repositories; worker backoff with fake timers; `tests/integration/chunks.integration.test.js` against a real PostgreSQL (replace, rollback on failure, special characters, cascade delete, running twice)
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -61,3 +71,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Text-note ingestion: `POST /ingest`, `GET /items`, `GET /items/:id`, with tests
 - [x] Secure URL ingestion: SSRF protection, redirect validation, Cheerio extraction, duplicate detection
 - [x] Asynchronous ingestion: job table, worker with retries and crash recovery, statuses, delete and retry endpoints
+- [x] Text chunking: paragraph/sentence-aware splitter with overlap, chunks stored per item, worker backs off on database errors

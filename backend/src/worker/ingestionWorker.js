@@ -3,10 +3,19 @@ import { JobError } from '../utils/JobError.js';
 
 const GENERIC_FAILURE_MESSAGE = 'Processing failed. Please try again later.';
 const RECOVERY_CHECK_INTERVAL_MS = 30000;
+const MAX_DATABASE_BACKOFF_MS = 30000;
 
 // Wait before retry number `attempt` (1, 2, 3...): base, 2x base, 4x base...
 export function retryDelaySeconds(attempt, baseSeconds) {
   return baseSeconds * 2 ** (attempt - 1);
+}
+
+// How long to pause polling after `failures` database errors in a row: the poll interval,
+// doubled for every further failure, up to 30 seconds. Stops a database outage (or a missing
+// table) from filling the log with one error per second.
+export function databaseBackoffMs(failures, pollIntervalMs) {
+  if (failures <= 0) return 0;
+  return Math.min(pollIntervalMs * 2 ** failures, MAX_DATABASE_BACKOFF_MS);
 }
 
 // What the user sees. Only messages we wrote on purpose are shown; anything else
@@ -32,6 +41,8 @@ export function createIngestionWorker({ jobs, processItem, logger, settings }) {
   let running = false;
   let currentRun = Promise.resolve();
   let lastRecoveryAt = 0;
+  let claimFailures = 0;
+  let pausedUntil = 0;
 
   async function runJob(job) {
     const log = logger.child({ jobId: job.id, itemId: job.itemId, attempt: job.attempts });
@@ -74,8 +85,16 @@ export function createIngestionWorker({ jobs, processItem, logger, settings }) {
       try {
         job = await jobs.claimNextJob();
       } catch (err) {
-        logger.error({ err }, 'Could not claim the next job');
+        claimFailures += 1;
+        const pauseMs = databaseBackoffMs(claimFailures, pollIntervalMs);
+        pausedUntil = Date.now() + pauseMs;
+        logger.error({ err, consecutiveFailures: claimFailures, retryInMs: pauseMs }, 'Could not claim the next job');
         break;
+      }
+      if (claimFailures > 0) {
+        logger.info({ failedAttempts: claimFailures }, 'Database reachable again, job polling resumed');
+        claimFailures = 0;
+        pausedUntil = 0;
       }
       if (!job) break;
 
@@ -104,6 +123,7 @@ export function createIngestionWorker({ jobs, processItem, logger, settings }) {
   function tick() {
     // One run at a time: skip this tick if the previous one (a long job) is still going.
     if (running || stopRequested) return;
+    if (Date.now() < pausedUntil) return; // backing off after database errors
     running = true;
 
     currentRun = (async () => {
@@ -127,6 +147,8 @@ export function createIngestionWorker({ jobs, processItem, logger, settings }) {
       if (started) return;
       started = true;
       stopRequested = false;
+      claimFailures = 0;
+      pausedUntil = 0;
       // This process is the only worker, so anything still 'processing' at startup is left
       // over from the previous run and can be recovered straight away.
       await recover(0);

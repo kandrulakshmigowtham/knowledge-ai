@@ -11,4 +11,8 @@ export const limits = {
   fetchTimeoutMs: 15000, // total time for the whole fetch, including redirects
   fetchMaxBytes: 2 * 1024 * 1024, // largest response body we will download
   fetchMaxRedirects: 5,
+
+  // Splitting saved text into chunks for search (see utils/chunker.js for the reasoning).
+  chunkSize: 1000, // largest chunk, in characters (about 250 tokens)
+  chunkOverlap: 150, // characters repeated at the start of the next chunk
 };
