@@ -82,9 +82,23 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 ### Semantic search
 - `POST /search` takes `{ query, limit? }` (question 1 to 1000 characters, limit 1 to 20, default 5) and returns the closest chunks with their item (title, type, URL), chunk number, text and a similarity score. It is a building block for the answer endpoint and is also useful for debugging retrieval
 - Pipeline: embed the question with the `search_query:` prefix, then one SQL query ordered by cosine distance (`embedding <=> $1::vector`, which uses the HNSW index) joined to the item. Only chunks that have a vector are searched. Score = 1 - cosine distance, so 1 means the same meaning and 0 unrelated
-- Relevance threshold: matches below `SEARCH_MIN_SCORE` are dropped, so a question the saved content cannot answer returns an empty list instead of the least unrelated chunks. This is what lets the answer step say "not enough information" instead of inventing an answer from irrelevant text. The default of 0.5 was chosen before measuring real scores; `npm run search -- "question"` prints every candidate with its score so the value can be tuned from real data (results recorded below)
+- Relevance threshold: matches below `SEARCH_MIN_SCORE` are dropped, so a question the saved content cannot answer returns an empty list instead of the least unrelated chunks. This is what lets the answer step say "not enough information" instead of inventing an answer from irrelevant text. `npm run search -- "question"` prints every candidate with its score so the value can be tuned from real data
 - Ollama being down gives a 503 with `OLLAMA_UNAVAILABLE` and a message saying how to fix it
 - Tests: search service (threshold boundary, rounding, default limit, errors), the endpoint (validation, shapes, 503, no internal details in 500s), and repository integration tests against real pgvector (ordering, limit, unembedded chunks never returned, wrong vector size rejected)
+
+#### Threshold calibration (measured on the real machine, nomic-embed-text)
+Best score per question against the saved Wikipedia article on RAG plus two short notes: "What is retrieval-augmented generation?" 0.821; "How does RAG reduce hallucinations?" 0.744; "What is pgvector used for?" 0.763 (the two pgvector notes; the loosely related RAG chunks scored 0.55 and below); unrelated "How do I bake sourdough bread?" 0.516 and "Who won the cricket world cup?" 0.528. With the first guess of 0.5 an unrelated question still returned a chunk. `SEARCH_MIN_SCORE` is now 0.6: about 0.07 above the highest unrelated score and 0.14 below the lowest relevant best match. Only five questions were measured, and very short keyword-style queries may score lower and be rejected too often, so the value is a setting rather than a constant
+
+### Answering questions (RAG)
+- `POST /query` takes `{ question, limit? }` (question 1 to 1000 characters; 1 to 8 context chunks, default 5) and returns `{ answer, answered, sources[] }` plus the model name and threshold in `meta`
+- Steps: search (only chunks above the relevance threshold survive), then ask the chat model to answer from those chunks only, then clean up the citations
+- No relevant chunk: the model is NOT called. It would only invent an answer, and skipping it also saves seconds of CPU time. The reply is HTTP 200 with `answered: false`, an explanatory message and no sources
+- The prompt numbers the sources [1]..[n], tells the model to use only them, to cite every statement as [n], and to reply with the exact word `NOT_ENOUGH_INFORMATION` when the sources do not contain the answer. That reply becomes `answered: false` as well. Temperature is 0.1 and the context window is set to 4096 tokens so five chunks and the question always fit
+- Citations are checked in code, not trusted: a marker that points at a source that was never given (the model made up a number) is removed from the answer. Every source returned has `cited: true/false`, so the interface can show the ones the answer used first. If the model cites nothing, the answer is still returned with all retrieved sources listed as not cited
+- Prompt injection: saved pages are untrusted text. They are wrapped in `<sources>` tags, the instructions tell the model to treat them as information only, and `[n]` markers inside chunk text are rewritten as `(n)` so they cannot be mistaken for source numbers. A 3B model cannot be made fully immune to instructions hidden in a saved page; this reduces the risk and the answer is always shown next to the text it came from
+- Ollama problems are reported as 503 with a message saying how to fix them (not running, too slow, model not installed); nothing internal is returned. Logs record the number of sources, how many were cited, whether it was answered and the time taken, not the question text
+- Limitations: one question at a time with no conversation memory; answers on a CPU take roughly 10 to 60 seconds; requests are not queued or rate limited, and Ollama processes them one after another
+- Tests: prompt building and citation parsing; the query service with fake search and chat (including invented citations, NOT_ENOUGH_INFORMATION, empty replies, errors); the endpoint (validation, shapes, 503 for every Ollama error, no internal details in 500s)
 
 ## Progress
 - [x] Environment checked
@@ -100,3 +114,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Ollama client, settings and `npm run ollama:check` (real installation and model downloads done by hand)
 - [x] Embeddings with nomic-embed-text, vectors stored in pgvector, re-index command for earlier items
 - [x] Semantic search endpoint with relevance threshold (threshold to be tuned on real scores)
+- [x] `POST /query`: answers from saved sources only, with checked citations and a not-enough-information path

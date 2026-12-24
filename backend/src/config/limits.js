@@ -23,4 +23,8 @@ export const limits = {
   searchDefaultLimit: 5, // chunks returned when the request does not say
   searchMaxLimit: 20,
   searchQueryMaxChars: 1000,
+
+  // Answering questions
+  queryContextChunks: 5, // chunks given to the model as context (about 5000 characters)
+  queryMaxContextChunks: 8,
 };
