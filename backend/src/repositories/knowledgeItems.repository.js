@@ -94,11 +94,17 @@ export async function listItems({ limit, offset, status, sourceType, q }) {
 
 export async function getItemById(id) {
   const { rows } = await pool.query(
-    `SELECT ${SUMMARY_COLUMNS}, original_content FROM knowledge_items WHERE id = $1`,
+    `SELECT ${SUMMARY_COLUMNS}, original_content,
+            (SELECT count(*)::int FROM knowledge_chunks WHERE item_id = knowledge_items.id) AS chunk_count
+       FROM knowledge_items WHERE id = $1`,
     [id]
   );
   if (rows.length === 0) return null;
-  return { ...mapSummary(rows[0]), originalContent: rows[0].original_content };
+  return {
+    ...mapSummary(rows[0]),
+    originalContent: rows[0].original_content,
+    chunkCount: rows[0].chunk_count,
+  };
 }
 
 // Deletes an item. Its chunks and jobs are removed by ON DELETE CASCADE.

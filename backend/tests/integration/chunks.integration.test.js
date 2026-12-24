@@ -24,6 +24,7 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
   let chunksRepo;
   let processItem;
   let jobs;
+  let statsRepo;
   let hasPgvector = false;
 
   const newItem = (originalContent) =>
@@ -64,6 +65,7 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
     items = await import('../../src/repositories/knowledgeItems.repository.js');
     chunksRepo = await import('../../src/repositories/knowledgeChunks.repository.js');
     jobs = await import('../../src/repositories/ingestionJobs.repository.js');
+    statsRepo = await import('../../src/repositories/stats.repository.js');
     ({ processItem } = await import('../../src/services/processing.service.js'));
   });
 
@@ -285,6 +287,40 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
       if (!hasPgvector) return ctx.skip();
 
       await expect(chunksRepo.searchSimilar([0.1, 0.2, 0.3], 5)).rejects.toThrow();
+    });
+  });
+
+  describe('statistics and item details', () => {
+    it('counts items by status and type, and chunks', async () => {
+      const before = await statsRepo.getStats();
+      const item = await newItem('a note');
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'a' },
+        { index: 1, text: 'b' },
+      ]);
+
+      const after = await statsRepo.getStats();
+
+      expect(after.items.total - before.items.total).toBe(1);
+      expect(after.items.byStatus.pending - before.items.byStatus.pending).toBe(1);
+      expect(after.items.bySourceType.note - before.items.bySourceType.note).toBe(1);
+      expect(after.chunks.total - before.chunks.total).toBe(2);
+      expect(after.chunks.embedded).toBe(before.chunks.embedded);
+    });
+
+    it('includes the number of chunks in the item details', async () => {
+      const item = await newItem('some text');
+      expect((await items.getItemById(item.id)).chunkCount).toBe(0);
+
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'a' },
+        { index: 1, text: 'b' },
+        { index: 2, text: 'c' },
+      ]);
+
+      const details = await items.getItemById(item.id);
+      expect(details.chunkCount).toBe(3);
+      expect(details.originalContent).toBe('some text');
     });
   });
 

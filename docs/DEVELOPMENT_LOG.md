@@ -100,6 +100,17 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - Limitations: one question at a time with no conversation memory; answers on a CPU take roughly 10 to 60 seconds; requests are not queued or rate limited, and Ollama processes them one after another
 - Tests: prompt building and citation parsing; the query service with fake search and chat (including invented citations, NOT_ENOUGH_INFORMATION, empty replies, errors); the endpoint (validation, shapes, 503 for every Ollama error, no internal details in 500s)
 
+### Dashboard and knowledge library (frontend)
+- Small additions to the API for the interface: `GET /stats` (items by status and type, chunk counts), `GET /health/ai` (is Ollama running, are both models installed; always answers 200 and never throws, so the dashboard can show a helpful hint) and `chunkCount` in `GET /items/:id`
+- Screens: Dashboard (backend and Ollama status, statistics, five most recent items), Add Knowledge (note or web page), Library (title search, status and type filters, pagination, delete) and an item page (details, saved text, retry for failed items, delete). The AI Assistant screen comes in the next stage
+- Routing uses the address hash (`#/library/<id>`) with a small hand-written router, so there is no extra dependency and refreshing or sharing an address works without server configuration. Unknown addresses show a "Page not found" screen
+- Data loading goes through one hook, `useFetch`: it ignores answers for a request that is no longer wanted, keeps the last good data if a refresh fails, and polls every 3 s only while something is queued or processing, so statuses move from Queued to Processing to Ready without reloading the page
+- Forms check the same limits as the backend (note 50,000 characters, title 200, address 2,048, http/https only) so mistakes are explained before anything is sent; the backend still validates everything again. A duplicate web page links to the item that already exists
+- Deleting always asks "Delete permanently?" first. The library steps back a page when the last item of a page is deleted
+- Saved text is rendered as plain text (never as HTML); source links are shown as links only for http and https addresses and open with `rel="noopener noreferrer"`. Error messages come from the API's `error.message`; a stopped backend gets a plain explanation, and nothing internal is ever shown. An error boundary shows a message instead of a blank page if a screen crashes
+- The debounced title search sends one request after typing pauses (300 ms) instead of one per key press
+- Tests (Vitest + React Testing Library, API module mocked): routing, error descriptions, formatting and URL safety, `useFetch` (stale answers, reload, failed refresh, polling and stopping), debounce, every screen (success, validation, duplicate, server and network errors, filters, pagination, delete confirm and cancel, retry, 404, polling), error boundary and app routing. To check the tests really test something, two behaviours were broken on purpose (URL scheme check, reset to the first page on filter change) and the matching tests failed. Not yet checked: the screens in a real browser against the real backend with Ollama running; to be done by hand and recorded in the testing stage
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -115,3 +126,4 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - [x] Embeddings with nomic-embed-text, vectors stored in pgvector, re-index command for earlier items
 - [x] Semantic search endpoint with relevance threshold (threshold to be tuned on real scores)
 - [x] `POST /query`: answers from saved sources only, with checked citations and a not-enough-information path
+- [x] React dashboard and library: status, statistics, add note/web page, search and filters, item page with retry and delete, live status updates
