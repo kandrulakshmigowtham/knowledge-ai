@@ -10,7 +10,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import pino from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// No Ollama needed here: embeddings are faked (every chunk gets the same vector).
+vi.mock('../../src/services/embedding.service.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  embeddingService: {
+    embedDocuments: async (texts) => texts.map(() => new Array(768).fill(0.01)),
+  },
+}));
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 const SCHEMA = `test_jobs_${process.pid}`;
@@ -215,6 +223,12 @@ describe.skipIf(!TEST_DB)('ingestion job queue (real PostgreSQL)', () => {
 
       expect(await itemRow(item.id)).toEqual({ status: 'completed', error_message: null });
       expect((await jobRow(item.id)).status).toBe('completed');
+
+      const { rows } = await pool.query(
+        'SELECT count(*)::int AS chunks, count(embedding)::int AS embedded FROM knowledge_chunks WHERE item_id = $1',
+        [item.id]
+      );
+      expect(rows[0]).toEqual({ chunks: 1, embedded: 1 });
     });
 
     it('fails an item with no content immediately, without retrying', async () => {

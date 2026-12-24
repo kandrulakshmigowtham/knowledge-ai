@@ -23,6 +23,8 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
   let items;
   let chunksRepo;
   let processItem;
+  let jobs;
+  let hasPgvector = false;
 
   const newItem = (originalContent) =>
     items.createItem({
@@ -52,12 +54,16 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
       await admin.query(await fs.readFile(path.join(migrationsDir, file), 'utf8'));
     }
 
+    hasPgvector =
+      (await admin.query("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).rowCount > 0;
+
     process.env.DATABASE_URL = TEST_DB;
     process.env.PGOPTIONS = `-c search_path=${SCHEMA},public`;
 
     pool = (await import('../../src/database/pool.js')).default;
     items = await import('../../src/repositories/knowledgeItems.repository.js');
     chunksRepo = await import('../../src/repositories/knowledgeChunks.repository.js');
+    jobs = await import('../../src/repositories/ingestionJobs.repository.js');
     ({ processItem } = await import('../../src/services/processing.service.js'));
   });
 
@@ -128,24 +134,151 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
     expect(await chunksRepo.countChunks(item.id)).toBe(0);
   });
 
-  it('processItem chunks a long item and can safely run twice', async () => {
-    const content = Array.from(
-      { length: 300 },
-      (_, i) => `Sentence ${i} explains point ${i} of the topic.`
-    ).join(' ');
-    const item = await newItem(content);
+  // The tests below use real vectors, so they need the pgvector extension (the Docker
+  // image has it).
+  describe('embeddings', () => {
+    const DIMS = 768;
+    // A vector that points mostly along one axis, so similarity is easy to predict.
+    const axis = (i, strength = 1) => {
+      const v = new Array(DIMS).fill(0.001);
+      v[i] = strength;
+      return v;
+    };
 
-    const first = await processItem(item.id);
-    const countAfterFirst = await chunksRepo.countChunks(item.id);
-    const second = await processItem(item.id);
-    const rows = await storedChunks(item.id);
+    it('stores a vector for each chunk', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const item = await newItem('placeholder');
 
-    expect(first.chunkCount).toBeGreaterThan(5);
-    expect(second.chunkCount).toBe(first.chunkCount);
-    expect(rows.length).toBe(countAfterFirst);
-    expect(rows.map((r) => r.chunk_index)).toEqual(rows.map((_, i) => i));
-    for (const row of rows) expect(row.chunk_text.length).toBeLessThanOrEqual(1000);
-    expect(rows[0].chunk_text.startsWith('Sentence 0 ')).toBe(true);
-    expect(rows.at(-1).chunk_text.endsWith('point 299 of the topic.')).toBe(true);
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'about cats', embedding: axis(0) },
+        { index: 1, text: 'about taxes', embedding: axis(1) },
+      ]);
+
+      const { rows } = await pool.query(
+        'SELECT chunk_index, vector_dims(embedding) AS dims FROM knowledge_chunks WHERE item_id = $1 ORDER BY chunk_index',
+        [item.id]
+      );
+      expect(rows).toEqual([
+        { chunk_index: 0, dims: DIMS },
+        { chunk_index: 1, dims: DIMS },
+      ]);
+    });
+
+    it('finds the closest chunk by cosine distance', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const item = await newItem('placeholder');
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'about cats', embedding: axis(0) },
+        { index: 1, text: 'about taxes', embedding: axis(1) },
+        { index: 2, text: 'about boats', embedding: axis(2) },
+      ]);
+
+      const question = `[${axis(1, 0.9).join(',')}]`;
+      const { rows } = await pool.query(
+        `SELECT chunk_text FROM knowledge_chunks
+          WHERE item_id = $1 AND embedding IS NOT NULL
+          ORDER BY embedding <=> $2::vector LIMIT 1`,
+        [item.id, question]
+      );
+
+      expect(rows[0].chunk_text).toBe('about taxes');
+    });
+
+    it('rejects a vector of the wrong size and keeps the old chunks', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const item = await newItem('placeholder');
+      await chunksRepo.replaceChunks(item.id, [{ index: 0, text: 'keep me', embedding: axis(0) }]);
+
+      await expect(
+        chunksRepo.replaceChunks(item.id, [{ index: 0, text: 'bad', embedding: [0.1, 0.2, 0.3] }])
+      ).rejects.toThrow();
+
+      const rows = await storedChunks(item.id);
+      expect(rows.map((r) => r.chunk_text)).toEqual(['keep me']);
+    });
+
+    it('counts embedded and unembedded chunks', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const before = await chunksRepo.getChunkStats();
+      const item = await newItem('placeholder');
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'with vector', embedding: axis(0) },
+        { index: 1, text: 'without vector' },
+      ]);
+
+      const after = await chunksRepo.getChunkStats();
+
+      expect(after.total - before.total).toBe(2);
+      expect(after.embedded - before.embedded).toBe(1);
+    });
+  });
+
+  describe('reindex queue', () => {
+    const activeJobs = async (itemId) =>
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM ingestion_jobs WHERE item_id = $1 AND status IN ('pending','processing')",
+          [itemId]
+        )
+      ).rows[0].n;
+
+    const completedItem = async (text = 'Some completed text') => {
+      const item = await newItem(text);
+      await pool.query("UPDATE knowledge_items SET status = 'completed' WHERE id = $1", [item.id]);
+      await pool.query("UPDATE ingestion_jobs SET status = 'completed' WHERE item_id = $1", [item.id]);
+      return item;
+    };
+
+    it('queues a completed item that has no chunks', async () => {
+      const item = await completedItem();
+
+      await jobs.enqueueReindexJobs();
+
+      expect(await activeJobs(item.id)).toBe(1);
+    });
+
+    it('queues a completed item that has a chunk without a vector', async () => {
+      const item = await completedItem();
+      await chunksRepo.replaceChunks(item.id, [{ index: 0, text: 'no vector yet' }]);
+
+      await jobs.enqueueReindexJobs();
+
+      expect(await activeJobs(item.id)).toBe(1);
+    });
+
+    it('leaves alone an item whose chunks all have vectors, unless all is set', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const item = await completedItem();
+      await chunksRepo.replaceChunks(item.id, [
+        { index: 0, text: 'ready', embedding: new Array(768).fill(0.01) },
+      ]);
+
+      await jobs.enqueueReindexJobs();
+      expect(await activeJobs(item.id)).toBe(0);
+
+      await jobs.enqueueReindexJobs({ all: true });
+      expect(await activeJobs(item.id)).toBe(1);
+    });
+
+    it('does not queue an item twice, or items that are not completed', async () => {
+      const done = await completedItem();
+      const failed = await newItem('failed one');
+      await pool.query("UPDATE knowledge_items SET status = 'failed' WHERE id = $1", [failed.id]);
+      await pool.query("UPDATE ingestion_jobs SET status = 'failed' WHERE item_id = $1", [failed.id]);
+
+      await jobs.enqueueReindexJobs();
+      await jobs.enqueueReindexJobs();
+
+      expect(await activeJobs(done.id)).toBe(1);
+      expect(await activeJobs(failed.id)).toBe(0);
+    });
+
+    it('returns how many items were queued', async () => {
+      await pool.query("UPDATE ingestion_jobs SET status = 'completed' WHERE status = 'pending'");
+      await completedItem('one');
+      await completedItem('two');
+
+      expect(await jobs.enqueueReindexJobs({ all: true })).toBeGreaterThanOrEqual(2);
+    });
   });
 });

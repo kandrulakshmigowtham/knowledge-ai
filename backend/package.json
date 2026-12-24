@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:migrate": "node src/database/migrate.js",
     "db:check": "node src/database/check.js",
-    "ollama:check": "node scripts/check-ollama.js"
+    "ollama:check": "node scripts/check-ollama.js",
+    "reindex": "node scripts/reindex.js"
   },
   "dependencies": {
     "cheerio": "^1.0.0",

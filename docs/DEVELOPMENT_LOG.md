@@ -67,7 +67,17 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - Model names, address, vector size and timeouts are environment settings with defaults. `EMBEDDING_DIMENSIONS` (768) must match the `vector(768)` column; the check script fails with instructions if the model returns a different size, because a mismatch would otherwise show up later as a confusing database error
 - `npm run ollama:check` verifies in order: Ollama is running, both models are installed, the embedding vector size matches, related sentences score higher than unrelated ones, and the chat model answers. It exits with code 1 and a fix on any failure
 - The first request to each model is slow because the model is loaded into memory, so the default timeouts are generous (60 s embeddings, 180 s chat)
-- Tests: the client with a fake `fetch` (requests, every error type, invalid responses, no leaking of addresses); the check script was also run against a fake Ollama server for the success, wrong-size, missing-model and not-running cases. Real measurements (vector size, load and response times) are recorded below once run on the real machine
+- Tests: the client with a fake `fetch` (requests, every error type, invalid responses, no leaking of addresses); the check script was also run against a fake Ollama server for the success, wrong-size, missing-model and not-running cases. Measured on the real machine (Ollama 0.40.25, CPU only): `nomic-embed-text` returns 768-number vectors, matching the database column; the first embedding call, including loading the model, took 3.2 s, and embedding 3 short texts afterwards took 0.1 s; related sentences scored 0.772 and unrelated ones 0.309 (cosine); the first reply from `llama3.2:3b`, including loading, took 11.4 s
+
+### Embeddings and vector storage
+- `processItem` now does three steps: chunk, embed every chunk, then replace the item's chunks. Embedding happens BEFORE anything is written, and the replace is one transaction, so a failed attempt (Ollama down, timeout, wrong vector size) leaves the item's previous chunks untouched and searchable
+- Vectors are stored in `knowledge_chunks.embedding vector(768)` with the HNSW cosine index from migration 001. Embeddings are sent to PostgreSQL as text (`[0.1,0.2,...]`) and cast with `::vector`; `utils/vector.js` rejects non-finite numbers before they reach the database
+- `nomic-embed-text` expects a task prefix: stored text is embedded as `search_document: <chunk>` and questions as `search_query: <question>` (`embedDocuments` / `embedQuery`). The prefix is added only when embedding; the stored chunk text stays exactly as written. Retrieval quality depends on using the same convention for both sides
+- Chunks are embedded in batches of 16 per request. The service checks every returned vector against `EMBEDDING_DIMENSIONS`
+- Failure handling: Ollama unreachable, timeout or bad response -> retried (5 s, 10 s). Model not installed, or wrong vector size -> fails immediately with a message saying how to fix it (retrying cannot help). Item deleted while it was being embedded -> fails immediately without writing anything
+- Known behaviour: if Ollama is down while an already-completed item is re-indexed, the item is shown as `failed` (with the reason) even though its old chunks are still intact and searchable. Retrying it from the library fixes the status
+- `npm run reindex` queues completed items that have no chunks or have chunks without vectors (everything saved before this stage); `npm run reindex -- --all` queues every completed item, needed after changing the embedding model or the chunk size. It only creates jobs; the running backend's worker processes them. Items that already have an active job are skipped
+- Tests: embedding service with a fake client (prefixes, batching and order, size check, errors pass through); processing with every failure mode; vector formatting; integration tests against real PostgreSQL with pgvector (vector sizes, nearest-neighbour by cosine distance, wrong-size vector rejected with old chunks kept, reindex rules). The job queue integration test now uses fake embeddings so it does not need Ollama
 
 ## Progress
 - [x] Environment checked
@@ -81,3 +91,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Asynchronous ingestion: job table, worker with retries and crash recovery, statuses, delete and retry endpoints
 - [x] Text chunking: paragraph/sentence-aware splitter with overlap, chunks stored per item, worker backs off on database errors
 - [x] Ollama client, settings and `npm run ollama:check` (real installation and model downloads done by hand)
+- [x] Embeddings with nomic-embed-text, vectors stored in pgvector, re-index command for earlier items

@@ -15,4 +15,7 @@ export const limits = {
   // Splitting saved text into chunks for search (see utils/chunker.js for the reasoning).
   chunkSize: 1000, // largest chunk, in characters (about 250 tokens)
   chunkOverlap: 150, // characters repeated at the start of the next chunk
+
+  // Chunks sent to the embedding model in one request.
+  embeddingBatchSize: 16,
 };

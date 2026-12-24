@@ -133,3 +133,24 @@ export async function recoverStaleJobs({ olderThanSeconds }) {
     return rows.length;
   });
 }
+
+// Queues completed items for another round of processing, to (re)create their chunks and
+// embeddings. By default only items that need it: no chunks yet, or a chunk without a vector
+// (for example items saved before embeddings existed). With all = true, every completed item
+// is queued, which is needed after changing the embedding model or the chunk size.
+// Items that already have an active job are skipped. Returns how many items were queued.
+export async function enqueueReindexJobs({ all = false, maxAttempts = 3 } = {}) {
+  const { rowCount } = await pool.query(
+    `INSERT INTO ingestion_jobs (item_id, max_attempts)
+     SELECT i.id, $1
+       FROM knowledge_items i
+      WHERE i.status = 'completed'
+        AND i.original_content IS NOT NULL
+        AND ($2::boolean
+             OR NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.item_id = i.id)
+             OR EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.item_id = i.id AND c.embedding IS NULL))
+     ON CONFLICT DO NOTHING`,
+    [maxAttempts, all]
+  );
+  return rowCount;
+}
