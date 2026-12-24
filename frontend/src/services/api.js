@@ -27,4 +27,10 @@ export const saveUrl = ({ url, title }) =>
     .post('/ingest', { type: 'url', url, ...(title ? { title } : {}) }, { timeout: 30000 })
     .then((res) => res.data.data);
 
+// Answering runs the local chat model on the CPU, which can take a minute or more, so this
+// call waits much longer than the others. `signal` lets the screen cancel a question.
+// Returns { data: { answer, answered, sources[] }, meta: { question, model, minScore } }.
+export const askQuestion = (question, { signal } = {}) =>
+  api.post('/query', { question }, { timeout: 300000, signal }).then((res) => res.data);
+
 export default api;

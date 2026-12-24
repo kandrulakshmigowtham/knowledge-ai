@@ -36,6 +36,15 @@ describe('App', () => {
     expect(await screen.findByText('Listed')).toBeInTheDocument();
   });
 
+  it('opens the assistant', async () => {
+    render(<App />);
+
+    await go('#/assistant');
+
+    expect(await screen.findByRole('heading', { name: 'AI Assistant' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'AI Assistant' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('opens an item', async () => {
     const item = makeDetail({ title: 'Opened' });
     getItem.mockResolvedValue(item);

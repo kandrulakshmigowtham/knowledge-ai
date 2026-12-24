@@ -4,6 +4,7 @@ const NAV = [
   { name: 'dashboard', label: 'Dashboard', href: paths.dashboard },
   { name: 'add', label: 'Add knowledge', href: paths.add },
   { name: 'library', label: 'Library', href: paths.library },
+  { name: 'assistant', label: 'AI Assistant', href: paths.assistant },
 ];
 
 // The page frame: brand, navigation and the content area.

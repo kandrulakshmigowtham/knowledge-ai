@@ -1,6 +1,7 @@
 import { useHashRoute } from './hooks/useHashRoute.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Layout from './components/Layout.jsx';
+import AssistantPage from './pages/AssistantPage.jsx';
 import AddKnowledgePage from './pages/AddKnowledgePage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import ItemDetailPage from './pages/ItemDetailPage.jsx';
@@ -15,6 +16,8 @@ function Screen({ route }) {
       return <AddKnowledgePage />;
     case 'library':
       return <LibraryPage />;
+    case 'assistant':
+      return <AssistantPage />;
     case 'item':
       return <ItemDetailPage id={route.id} />;
     default:

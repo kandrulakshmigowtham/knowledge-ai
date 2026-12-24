@@ -55,6 +55,17 @@ describe('Pagination', () => {
 });
 
 describe('Layout', () => {
+  it('links to every screen', () => {
+    render(<Layout active="dashboard">x</Layout>);
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect([...nav.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Dashboard', '#/'],
+      ['Add knowledge', '#/add'],
+      ['Library', '#/library'],
+      ['AI Assistant', '#/assistant'],
+    ]);
+  });
+
   it('marks the current section, and counts an item page as the library', () => {
     const { rerender } = render(<Layout active="add">x</Layout>);
     expect(screen.getByRole('link', { name: 'Add knowledge' })).toHaveAttribute('aria-current', 'page');
