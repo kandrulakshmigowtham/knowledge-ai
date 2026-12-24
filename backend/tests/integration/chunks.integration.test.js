@@ -213,6 +213,81 @@ describe.skipIf(!TEST_DB)('chunk storage and processing (real PostgreSQL)', () =
     });
   });
 
+  describe('similarity search', () => {
+    const DIMS = 768;
+    const axis = (i, strength = 1) => {
+      const v = new Array(DIMS).fill(0.001);
+      v[i] = strength;
+      return v;
+    };
+
+    async function itemWithChunks(title, chunkList) {
+      const item = await items.createItem({
+        title,
+        sourceType: 'note',
+        originalContent: 'placeholder',
+        sourceUrl: null,
+        metadata: {},
+      });
+      await chunksRepo.replaceChunks(item.id, chunkList);
+      return item;
+    }
+
+    it('returns the closest chunks first, with their item and a similarity score', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      const cats = await itemWithChunks('Cats', [
+        { index: 0, text: 'cats purr', embedding: axis(10) },
+        { index: 1, text: 'cats sleep', embedding: axis(11) },
+      ]);
+      await itemWithChunks('Taxes', [{ index: 0, text: 'taxes are due', embedding: axis(12) }]);
+
+      const rows = await chunksRepo.searchSimilar(axis(10, 0.9), 3);
+
+      expect(rows[0]).toMatchObject({
+        item_id: cats.id,
+        title: 'Cats',
+        source_type: 'note',
+        source_url: null,
+        chunk_index: 0,
+        chunk_text: 'cats purr',
+      });
+      expect(Number(rows[0].score)).toBeGreaterThan(0.99); // same direction
+      expect(Number(rows[1].score)).toBeLessThan(0.1); // different direction
+      const scores = rows.map((r) => Number(r.score));
+      expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    });
+
+    it('respects the limit', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      await itemWithChunks('Many', [
+        { index: 0, text: 'a', embedding: axis(20) },
+        { index: 1, text: 'b', embedding: axis(21) },
+        { index: 2, text: 'c', embedding: axis(22) },
+      ]);
+
+      expect(await chunksRepo.searchSimilar(axis(20), 2)).toHaveLength(2);
+    });
+
+    it('never returns chunks that have no vector yet', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+      await itemWithChunks('Half ready', [
+        { index: 0, text: 'has a vector', embedding: axis(30) },
+        { index: 1, text: 'no vector yet' },
+      ]);
+
+      const texts = (await chunksRepo.searchSimilar(axis(30), 50)).map((r) => r.chunk_text);
+
+      expect(texts).toContain('has a vector');
+      expect(texts).not.toContain('no vector yet');
+    });
+
+    it('rejects a question vector of the wrong size', async (ctx) => {
+      if (!hasPgvector) return ctx.skip();
+
+      await expect(chunksRepo.searchSimilar([0.1, 0.2, 0.3], 5)).rejects.toThrow();
+    });
+  });
+
   describe('reindex queue', () => {
     const activeJobs = async (itemId) =>
       (

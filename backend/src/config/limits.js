@@ -18,4 +18,9 @@ export const limits = {
 
   // Chunks sent to the embedding model in one request.
   embeddingBatchSize: 16,
+
+  // Search
+  searchDefaultLimit: 5, // chunks returned when the request does not say
+  searchMaxLimit: 20,
+  searchQueryMaxChars: 1000,
 };

@@ -49,3 +49,24 @@ export async function getChunkStats() {
   );
   return rows[0];
 }
+
+// The chunks closest in meaning to a question vector, best first, with the item each one
+// belongs to. Only chunks that have a vector can be found.
+//
+// score = cosine similarity = 1 - cosine distance: 1 means the same direction (same meaning),
+// 0 means unrelated. The ORDER BY uses the HNSW index on the embedding column.
+export async function searchSimilar(queryVector, limit) {
+  const { rows } = await pool.query(
+    `SELECT c.id AS chunk_id, c.item_id, c.chunk_index, c.chunk_text,
+            i.title, i.source_type, i.source_url,
+            1 - (c.embedding <=> $1::vector) AS score
+       FROM knowledge_chunks c
+       JOIN knowledge_items i ON i.id = c.item_id
+      WHERE c.embedding IS NOT NULL
+      ORDER BY c.embedding <=> $1::vector
+      LIMIT $2`,
+    [toVectorLiteral(queryVector), limit]
+  );
+  return rows;
+}
+

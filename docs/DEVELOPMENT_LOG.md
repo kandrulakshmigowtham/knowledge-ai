@@ -79,6 +79,13 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - `npm run reindex` queues completed items that have no chunks or have chunks without vectors (everything saved before this stage); `npm run reindex -- --all` queues every completed item, needed after changing the embedding model or the chunk size. It only creates jobs; the running backend's worker processes them. Items that already have an active job are skipped
 - Tests: embedding service with a fake client (prefixes, batching and order, size check, errors pass through); processing with every failure mode; vector formatting; integration tests against real PostgreSQL with pgvector (vector sizes, nearest-neighbour by cosine distance, wrong-size vector rejected with old chunks kept, reindex rules). The job queue integration test now uses fake embeddings so it does not need Ollama
 
+### Semantic search
+- `POST /search` takes `{ query, limit? }` (question 1 to 1000 characters, limit 1 to 20, default 5) and returns the closest chunks with their item (title, type, URL), chunk number, text and a similarity score. It is a building block for the answer endpoint and is also useful for debugging retrieval
+- Pipeline: embed the question with the `search_query:` prefix, then one SQL query ordered by cosine distance (`embedding <=> $1::vector`, which uses the HNSW index) joined to the item. Only chunks that have a vector are searched. Score = 1 - cosine distance, so 1 means the same meaning and 0 unrelated
+- Relevance threshold: matches below `SEARCH_MIN_SCORE` are dropped, so a question the saved content cannot answer returns an empty list instead of the least unrelated chunks. This is what lets the answer step say "not enough information" instead of inventing an answer from irrelevant text. The default of 0.5 was chosen before measuring real scores; `npm run search -- "question"` prints every candidate with its score so the value can be tuned from real data (results recorded below)
+- Ollama being down gives a 503 with `OLLAMA_UNAVAILABLE` and a message saying how to fix it
+- Tests: search service (threshold boundary, rounding, default limit, errors), the endpoint (validation, shapes, 503, no internal details in 500s), and repository integration tests against real pgvector (ordering, limit, unembedded chunks never returned, wrong vector size rejected)
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -92,3 +99,4 @@ Windows 11, i5-1135G7, 16 GB RAM, no dedicated GPU (CPU-only models). Node 26, D
 - [x] Text chunking: paragraph/sentence-aware splitter with overlap, chunks stored per item, worker backs off on database errors
 - [x] Ollama client, settings and `npm run ollama:check` (real installation and model downloads done by hand)
 - [x] Embeddings with nomic-embed-text, vectors stored in pgvector, re-index command for earlier items
+- [x] Semantic search endpoint with relevance threshold (threshold to be tuned on real scores)
