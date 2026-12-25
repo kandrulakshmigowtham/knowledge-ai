@@ -122,6 +122,16 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - Test setup now sets `IS_REACT_ACT_ENVIRONMENT`, which removes the "not configured to support act(...)" warnings that appeared in the Stage 13 test output
 - Tests: 31 new (answer and source rendering, cited sources first, not-enough-information, text never rendered as markup, safe links, validation, Ctrl + Enter, waiting message and clock, cancel, stale answer ignored, cancel on leaving the screen, answer kept after leaving and returning, Clear, bad stored data, storage refused, each Ollama error, retry, replacing an old answer, routing and menu). Three behaviours were broken on purpose (cited-first ordering, ignoring a cancelled answer, cancelling on unmount) and the matching tests failed. Frontend total 139 passing. Not yet checked: the screen in a real browser with real Ollama answers
 
+### Testing and end-to-end verification
+- `npm run e2e` (`backend/scripts/e2e.js`) checks a RUNNING system over HTTP only: health, Ollama readiness, refusal of bad requests (empty note, invalid JSON, oversized note, `localhost` and cloud-metadata addresses, a non-http address, empty question, unknown route and item) with clean error bodies, a note saved and embedded for real, listing and statistics, semantic search for a related and an unrelated question, a question answered with a cited source that contains the expected fact, an unrelated question that is refused, optional real web page and duplicate (`E2E_URL`), and deletion. Everything it creates is deleted, also when a check fails. Exit code 1 on any failure
+- The script itself was tested: against a real pgvector database with a stand-in Ollama server all 22 checks passed; it was then run with a wrong expected fact, with Ollama stopped and with the backend stopped, and failed with a clear message each time. Real-machine results are in `docs/TESTING.md` (Recorded results)
+- First run on the real system: 22 of 23 checks passed. The one failure was a flaw in the script, not in the app: with `E2E_URL` set to the Wikipedia page saved back in the URL stage, the backend correctly answered 409 DUPLICATE_URL and the script expected 202. The script now treats an already-saved page as already fetched, checks it, runs the duplicate check and never deletes it (it is the user's data). Measured with the real models: embedding 3 s, related search score 0.89, first answer 17 s, warm answer 2.4 s
+- The frontend test output still showed "not wrapped in act(...)" warnings in `App.test.jsx` (the dashboard was still loading when a test moved to another screen). Not reproducible in the sandbox, timing dependent. Fixed by waiting for the dashboard's four requests to finish before navigating
+- `npm audit` after adding the coverage tool: 16 findings in the backend. 9 are in production dependencies and all belong to the Cheerio chain already assessed in the URL stage. The 2 critical ones (`vitest`, `tinypool`) and the moderate ones (`glob`, `minimatch`) are in the test tooling only and are not part of the running application. To be handled in the security review
+- `test:coverage` scripts for both projects (`@vitest/coverage-v8`, same version as Vitest), reports written to `coverage/` which is git-ignored
+- `docs/TESTING.md` maps each required test area to the files that cover it, explains what the fakes cannot prove, and lists the manual walkthrough
+- Frontend test fixtures used `database: "connected"` but the real `/health` returns `"up"`; fixed so the tests use the real shape
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -139,3 +149,4 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - [x] `POST /query`: answers from saved sources only, with checked citations and a not-enough-information path
 - [x] React dashboard and library: status, statistics, add note/web page, search and filters, item page with retry and delete, live status updates
 - [x] AI Assistant screen: ask questions, answer with cited sources and passages, cancel, not-enough-information and error states
+- [x] End-to-end check script, coverage commands and testing document (results on the real machine recorded after the run)

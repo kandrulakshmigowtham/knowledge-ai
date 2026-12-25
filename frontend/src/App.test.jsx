@@ -8,11 +8,22 @@ vi.mock('./services/api.js');
 
 beforeEach(() => {
   vi.resetAllMocks();
-  getHealth.mockResolvedValue({ status: 'ok', database: 'connected' });
+  getHealth.mockResolvedValue({ status: 'ok', database: 'up' });
   getAiHealth.mockResolvedValue({ status: 'unavailable', models: { embedding: { name: 'e' }, chat: { name: 'c' } } });
   getStats.mockResolvedValue(makeStats());
   listItems.mockResolvedValue(listResponse([makeItem({ title: 'Listed' })]));
 });
+
+// Renders the app and waits until the dashboard has received all four of its answers
+// (status, Ollama, statistics and recent items), so nothing is still loading when a test
+// moves to another screen.
+async function renderApp() {
+  render(<App />);
+  await screen.findByRole('region', { name: 'Statistics' });
+  await screen.findByText('Listed');
+  await screen.findByText(/Connected, database up/);
+  await screen.findByText(/Ollama is not reachable/);
+}
 
 const go = (hash) => act(() => {
   window.location.hash = hash;
@@ -20,12 +31,12 @@ const go = (hash) => act(() => {
 
 describe('App', () => {
   it('starts on the dashboard', async () => {
-    render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    await renderApp();
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
   });
 
   it('follows the address in the browser', async () => {
-    render(<App />);
+    await renderApp();
     await screen.findByRole('heading', { name: 'Dashboard' });
 
     await go('#/add');
@@ -37,7 +48,7 @@ describe('App', () => {
   });
 
   it('opens the assistant', async () => {
-    render(<App />);
+    await renderApp();
 
     await go('#/assistant');
 
@@ -48,7 +59,7 @@ describe('App', () => {
   it('opens an item', async () => {
     const item = makeDetail({ title: 'Opened' });
     getItem.mockResolvedValue(item);
-    render(<App />);
+    await renderApp();
 
     await go(`#/library/${item.id}`);
 
@@ -56,7 +67,7 @@ describe('App', () => {
   });
 
   it('shows a not-found page for an unknown address', async () => {
-    render(<App />);
+    await renderApp();
 
     await go('#/nowhere');
 

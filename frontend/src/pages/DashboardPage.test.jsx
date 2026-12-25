@@ -14,7 +14,7 @@ const readyAi = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  getHealth.mockResolvedValue({ status: 'ok', database: 'connected' });
+  getHealth.mockResolvedValue({ status: 'ok', database: 'up' });
   getAiHealth.mockResolvedValue(readyAi);
   getStats.mockResolvedValue(makeStats());
   listItems.mockResolvedValue(listResponse([makeItem({ title: 'Pgvector notes' })]));
@@ -35,7 +35,7 @@ describe('DashboardPage', () => {
   it('shows that the backend and Ollama are running', async () => {
     render(<DashboardPage />);
 
-    expect(await screen.findByText('Connected, database connected')).toBeInTheDocument();
+    expect(await screen.findByText('Connected, database up')).toBeInTheDocument();
     expect(await screen.findByText('Ready: nomic-embed-text and llama3.2:3b')).toBeInTheDocument();
   });
 

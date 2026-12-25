@@ -12,7 +12,9 @@
     "db:check": "node src/database/check.js",
     "ollama:check": "node scripts/check-ollama.js",
     "reindex": "node scripts/reindex.js",
-    "search": "node scripts/search.js"
+    "search": "node scripts/search.js",
+    "e2e": "node scripts/e2e.js",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**"
   },
   "dependencies": {
     "cheerio": "^1.0.0",
@@ -27,6 +29,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.7",
     "pino-pretty": "^13.0.0",
     "supertest": "^7.1.0",
     "vitest": "^3.2.0"
