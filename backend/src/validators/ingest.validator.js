@@ -22,7 +22,7 @@ const noteSchema = z.object({
     ),
 });
 
-// Accepted by the API contract now; URL ingestion is implemented in a later stage.
+// A web page to fetch and save. The address itself is checked again by the SSRF protection.
 const urlSchema = z.object({
   type: z.literal('url'),
   title: titleSchema,

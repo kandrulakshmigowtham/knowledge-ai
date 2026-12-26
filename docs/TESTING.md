@@ -120,6 +120,16 @@ Run on the development machine (Windows 11, i5-1135G7, 16 GB RAM, CPU only) on 2
 | Frontend coverage | 93.8 % statements, 94.7 % branches, 98.0 % lines |
 | End-to-end check against the real system | 22 of 23 checks passed. The one failure was in the check itself (it assumed the Wikipedia page had never been saved; it had been, so the backend correctly answered 409). Fixed so a page that is already saved is checked and left in place |
 
+After the security review (2026-12-26), re-run on the same machine:
+
+| Check | Result |
+|---|---|
+| Backend tests, no database | 429 passed, 34 integration tests skipped |
+| Backend tests with the database | 463 passed |
+| End-to-end check, with `E2E_URL` set | 28 of 28 checks passed |
+
+Coverage was not measured again after the security review; the figures above are from the earlier run.
+
 What the end-to-end run measured with the real models: a saved note was embedded in 3 s; a related question scored 0.89 in search; the first answer took 17 s (model loading) and the next 2.4 s; the answer was "The office coffee machine on floor 4 is called Brewster [1]."; an unrelated question was refused without calling the model.
 
 Lowest coverage and why: `server.js`, `database/migrate.js` and `database/check.js` are start-up and command-line code (0 % in unit tests; start-up is exercised by the end-to-end check and the migration runner by every integration run); `knowledgeItems.repository.js` is at 68 % because some of its list and filter branches are only reached through the running API; the frontend `api.js` wrapper is mocked in the screen tests.

@@ -37,10 +37,12 @@ const envSchema = z.object({
   OLLAMA_EMBED_TIMEOUT_MS: z.coerce.number().int().min(1000).default(60000),
   OLLAMA_CHAT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(180000),
 
+  // Questions the assistant answers at the same time; the next one gets 429 ASSISTANT_BUSY.
+  QUERY_MAX_CONCURRENT: z.coerce.number().int().min(1).max(20).default(2),
+
   // Search: a chunk counts as relevant when its cosine similarity to the question is at least
   // this (0 = unrelated, 1 = identical meaning). Measured with nomic-embed-text: unrelated
   // questions scored up to 0.53, the weakest relevant best match was 0.74, so 0.6 sits between.
-  QUERY_MAX_CONCURRENT: z.coerce.number().int().min(1).max(20).default(2),
   SEARCH_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.6),
 });
 

@@ -144,7 +144,17 @@ Full write-up in `docs/SECURITY.md`. The review read every request path against 
 - Tests added: 57 backend tests (prompt fence in 11 variants, cancellation and the limiter at endpoint level, the limiter alone, the Host check including every route, Ollama call cancellation). Each fix was also broken on purpose and its tests failed (12 failures for the three behavioural fixes, 2 for the Host check)
 - End-to-end check extended with four checks (security headers, foreign origin not allowed, oversized body 413, rebound Host 403); 26 checks in total
 - In the sandbox, running the database tests while a backend used the same in-memory database made them fail randomly (the stand-in database shares one session between all connections). Not a problem of the code; confirmed by 6 stable runs with the backend stopped. With the real PostgreSQL the tests use a private schema
-- Not verified on the real machine at the time of writing: that Ollama stops generating when the connection closes, and the new checks against real Ollama
+- Results on the real machine: backend 429 passed, 34 integration tests skipped without the database (463 tests, all passed with it). `npm audit --omit=dev`: 9 findings, all the Cheerio chain. End-to-end check **28 of 28** with `E2E_URL` set (answer "The office coffee machine on floor 4 is called Brewster [1].", 12 s cold, 1.7 s warm, search score 0.8913)
+- Network exposure re-checked: `http://localhost:3001/health` answered 200; the machine's two network addresses refused the connection
+- Cancel on the real system: the backend logged that the request was aborted and that the model call was cancelled (6.9 s), and Ollama's CPU time stayed flat for 65 s afterwards. Limitation of this measurement: the model was probably still loading when Cancel was pressed, so stopping in the middle of generating text was not measured separately
+- Secrets check: no `.env` tracked and none ever committed; searching the history for the database password finds it only in `.env.example`, `backend/.env.example`, `docker-compose.yml`, the docs and deliberate test strings (the default local development password and test data)
+- Commit `ef76763`
+
+### Documentation and submission check
+- Wrote the README with every section the specification asks for, plus project structure and troubleshooting. Commands are given for Windows PowerShell with macOS/Linux variants
+- Wrote `docs/ARCHITECTURE.md` (component, ingestion, question and data-model diagrams in Mermaid) and `docs/API.md` (every endpoint, examples, error codes and limits). Facts were taken from the code, not from memory
+- Two comments in the code were out of date (a note about URL ingestion "in a later stage" and a misplaced explanation of `SEARCH_MIN_SCORE`); corrected, no behaviour change
+- Recorded the Stage 16 results in this log and in `docs/TESTING.md`
 
 ## Progress
 - [x] Environment checked
@@ -165,3 +175,4 @@ Full write-up in `docs/SECURITY.md`. The review read every request path against 
 - [x] AI Assistant screen: ask questions, answer with cited sources and passages, cancel, not-enough-information and error states
 - [x] End-to-end check script, coverage commands and testing document (results on the real machine recorded after the run)
 - [x] Security and quality review: network exposure, Host check, prompt fence, real cancellation, limit on simultaneous questions, dependency audit, security document
+- [x] README, architecture and API documentation, final submission check
