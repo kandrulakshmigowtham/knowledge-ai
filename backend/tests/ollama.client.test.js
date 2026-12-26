@@ -77,6 +77,55 @@ describe('ollama client: requests', () => {
   });
 });
 
+describe('ollama client: cancelling', () => {
+  // A fetch that never answers, but rejects the way the real one does when its signal fires.
+  function hangingFetch() {
+    return vi.fn((_url, { signal }) =>
+      new Promise((_resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason); // the real fetch does the same
+        signal.addEventListener('abort', () => reject(signal.reason));
+      })
+    );
+  }
+
+  it('passes a signal to fetch that follows the caller', async () => {
+    const fetchImpl = hangingFetch();
+    const controller = new AbortController();
+    const pending = failure(clientWith(fetchImpl).chat('m', [], { signal: controller.signal }));
+
+    expect(fetchImpl.mock.calls[0][1].signal.aborted).toBe(false);
+    controller.abort();
+    const error = await pending;
+
+    expect(fetchImpl.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(error).toBeInstanceOf(OllamaError);
+    expect(error.code).toBe('OLLAMA_CANCELLED');
+  });
+
+  it('does not call a cancelled request a timeout', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const error = await failure(clientWith(hangingFetch()).chat('m', [], { signal: controller.signal }));
+
+    expect(error.code).toBe('OLLAMA_CANCELLED');
+  });
+
+  it('still reports a timeout as a timeout when a signal is given', async () => {
+    const client = createOllamaClient({ baseUrl: 'http://ollama.test', fetchImpl: hangingFetch(), timeoutMs: 20 });
+
+    const error = await failure(client.chat('m', [], { signal: new AbortController().signal }));
+
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+  });
+
+  it('works without a signal as before', async () => {
+    const fetchImpl = vi.fn(() => json({ message: { content: 'hi' } }));
+
+    expect(await clientWith(fetchImpl).chat('m', [])).toBe('hi');
+  });
+});
+
 describe('ollama client: errors', () => {
   it('reports Ollama as unavailable when the connection fails', async () => {
     const fetchImpl = vi.fn(() => Promise.reject(new TypeError('fetch failed')));

@@ -9,9 +9,10 @@ export function createChatService({ client, model, timeoutMs }) {
     // messages: [{ role, content }]. Returns the reply text.
     // Low temperature keeps the answer close to the sources instead of inventive.
     // num_ctx is set explicitly so five chunks plus the question always fit.
-    complete: (messages) =>
+    complete: (messages, { signal } = {}) =>
       client.chat(model, messages, {
         timeout: timeoutMs,
+        signal,
         options: { temperature: 0.1, num_ctx: 4096, num_predict: 600 },
       }),
   };

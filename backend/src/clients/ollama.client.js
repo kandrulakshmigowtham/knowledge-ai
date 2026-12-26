@@ -1,7 +1,8 @@
 import { AppError } from '../utils/AppError.js';
 
 // An Ollama problem, with a message that is safe to show to API clients.
-// Codes: OLLAMA_UNAVAILABLE, OLLAMA_TIMEOUT, OLLAMA_MODEL_MISSING, OLLAMA_BAD_RESPONSE.
+// Codes: OLLAMA_UNAVAILABLE, OLLAMA_TIMEOUT, OLLAMA_MODEL_MISSING, OLLAMA_BAD_RESPONSE,
+// OLLAMA_CANCELLED (the caller gave up, for example the browser closed the request).
 export class OllamaError extends AppError {
   constructor(code, message) {
     super(503, code, message);
@@ -19,16 +20,21 @@ export function hasModel(installedNames, wanted) {
 export function createOllamaClient({ baseUrl, fetchImpl = fetch, timeoutMs = 60000 }) {
   const root = baseUrl.replace(/\/+$/, '');
 
-  async function request(path, { method = 'GET', body, model, timeout = timeoutMs } = {}) {
+  async function request(path, { method = 'GET', body, model, timeout = timeoutMs, signal } = {}) {
     let response;
+    const timeoutSignal = AbortSignal.timeout(timeout);
     try {
       response = await fetchImpl(`${root}${path}`, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(timeout),
+        // Closing the connection is what tells Ollama to stop generating.
+        signal: signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal,
       });
     } catch (err) {
+      if (signal?.aborted) {
+        throw new OllamaError('OLLAMA_CANCELLED', 'The request was cancelled.');
+      }
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
         throw new OllamaError(
           'OLLAMA_TIMEOUT',
@@ -100,12 +106,13 @@ export function createOllamaClient({ baseUrl, fetchImpl = fetch, timeoutMs = 600
     },
 
     // messages: [{ role: 'system' | 'user' | 'assistant', content }]. Returns the reply text.
-    async chat(model, messages, { timeout, options } = {}) {
+    async chat(model, messages, { timeout, options, signal } = {}) {
       const data = await request('/api/chat', {
         method: 'POST',
         body: { model, messages, stream: false, ...(options ? { options } : {}) },
         model,
         timeout,
+        signal,
       });
 
       const content = data?.message?.content;

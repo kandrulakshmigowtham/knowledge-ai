@@ -19,8 +19,8 @@ const worker = createIngestionWorker({
   },
 });
 
-const server = app.listen(env.PORT, () => {
-  logger.info({ port: env.PORT, env: env.NODE_ENV }, `Backend listening on http://localhost:${env.PORT}`);
+const server = app.listen(env.PORT, env.HOST, () => {
+  logger.info({ host: env.HOST, port: env.PORT, env: env.NODE_ENV }, `Backend listening on http://${env.HOST}:${env.PORT}`);
 });
 
 if (env.WORKER_ENABLED) {

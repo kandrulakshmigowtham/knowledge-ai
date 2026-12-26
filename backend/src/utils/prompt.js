@@ -21,10 +21,25 @@ function neutraliseMarkers(text) {
   return text.replace(/\[(\d+)\]/g, '($1)');
 }
 
+// The sources sit between <sources> tags. A saved page that contains "</sources>" could close the
+// block early so that whatever follows looks like it did not come from the sources. Tags with that
+// name are removed from everything that goes inside the block. Removal is repeated until nothing is
+// left, because "<</sources>sources>" turns into a working tag after one pass.
+function neutraliseTags(text) {
+  let current = text;
+  for (;;) {
+    const next = current.replace(/<\s*\/?\s*sources\b[^>]*>/gi, '');
+    if (next === current) return next;
+    current = next;
+  }
+}
+
+const clean = (text) => neutraliseTags(neutraliseMarkers(text));
+
 // matches: the chunks from search, best first. They are numbered 1..n in that order.
 export function buildMessages(question, matches) {
   const sources = matches
-    .map((match, i) => `[${i + 1}] "${match.title}"\n${neutraliseMarkers(match.text)}`)
+    .map((match, i) => `[${i + 1}] "${clean(match.title)}"\n${clean(match.text)}`)
     .join('\n\n');
 
   return [

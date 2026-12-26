@@ -132,6 +132,20 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - `docs/TESTING.md` maps each required test area to the files that cover it, explains what the fakes cannot prove, and lists the manual walkthrough
 - Frontend test fixtures used `database: "connected"` but the real `/health` returns `"up"`; fixed so the tests use the real shape
 
+### Security and quality review
+Full write-up in `docs/SECURITY.md`. The review read every request path against the spec's security requirements, probed the running backend with malformed input (all handled with clean errors) and audited the dependencies. Findings and fixes:
+- The API listened on every network interface although the app has no login. Confirmed (answered on the machine's network address), fixed: it now listens on `127.0.0.1` (`HOST`), refused on the network address afterwards
+- DNS rebinding: added a Host header check (`ALLOWED_HOSTS`, default `localhost`, `127.0.0.1`, `[::1]`), `403 HOST_NOT_ALLOWED` otherwise
+- Prompt: text inside a saved page could close the `<sources>` fence. Fence tags are now stripped from titles and passages, repeatedly (a tag nested inside a tag is also handled)
+- Pressing Cancel in the assistant did not stop the model: the backend kept working. The client closing the connection now aborts the call to Ollama. Verified against a deliberately slow stand-in server: the model connection was closed before it finished and the backend logged it
+- No limit on simultaneous questions: added `QUERY_MAX_CONCURRENT` (default 2), the next one gets `429 ASSISTANT_BUSY`; abandoned questions free their place at once. Verified with three parallel requests (200, 200, 429)
+- Backend test tool upgraded from Vitest 3.2.7 to 5.1.2 (same as the frontend). Removes the 2 critical and the moderate advisories that only concerned test tooling; `npm audit` 16 findings to 9
+- The remaining 9 are all the Cheerio chain, no fix exists upstream (Cheerio 1.2.0 is the latest and still depends on them; the automatic fix downgrades to 0.22). Mitigations and the remaining effect are in `docs/SECURITY.md`
+- Tests added: 57 backend tests (prompt fence in 11 variants, cancellation and the limiter at endpoint level, the limiter alone, the Host check including every route, Ollama call cancellation). Each fix was also broken on purpose and its tests failed (12 failures for the three behavioural fixes, 2 for the Host check)
+- End-to-end check extended with four checks (security headers, foreign origin not allowed, oversized body 413, rebound Host 403); 26 checks in total
+- In the sandbox, running the database tests while a backend used the same in-memory database made them fail randomly (the stand-in database shares one session between all connections). Not a problem of the code; confirmed by 6 stable runs with the backend stopped. With the real PostgreSQL the tests use a private schema
+- Not verified on the real machine at the time of writing: that Ollama stops generating when the connection closes, and the new checks against real Ollama
+
 ## Progress
 - [x] Environment checked
 - [x] Repository created
@@ -150,3 +164,4 @@ Best score per question against the saved Wikipedia article on RAG plus two shor
 - [x] React dashboard and library: status, statistics, add note/web page, search and filters, item page with retry and delete, live status updates
 - [x] AI Assistant screen: ask questions, answer with cited sources and passages, cancel, not-enough-information and error states
 - [x] End-to-end check script, coverage commands and testing document (results on the real machine recorded after the run)
+- [x] Security and quality review: network exposure, Host check, prompt fence, real cancellation, limit on simultaneous questions, dependency audit, security document

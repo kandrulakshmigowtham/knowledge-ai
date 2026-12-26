@@ -3,6 +3,13 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Which network address the API listens on. 127.0.0.1 means only this computer can reach it.
+  HOST: z.string().min(1).default('127.0.0.1'),
+  // Host names the API answers to. Anything else (for example a rebound domain) gets 403.
+  ALLOWED_HOSTS: z
+    .string()
+    .default('localhost,127.0.0.1,[::1]')
+    .transform((value) => value.split(',').map((host) => host.trim()).filter(Boolean)),
   PORT: z.coerce.number().int().positive().default(3001),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
   LOG_LEVEL: z
@@ -33,6 +40,7 @@ const envSchema = z.object({
   // Search: a chunk counts as relevant when its cosine similarity to the question is at least
   // this (0 = unrelated, 1 = identical meaning). Measured with nomic-embed-text: unrelated
   // questions scored up to 0.53, the weakest relevant best match was 0.74, so 0.6 sits between.
+  QUERY_MAX_CONCURRENT: z.coerce.number().int().min(1).max(20).default(2),
   SEARCH_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.6),
 });
 

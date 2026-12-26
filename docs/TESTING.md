@@ -74,7 +74,8 @@ Other settings: `E2E_API_URL` (default `http://localhost:3001`), `E2E_TIMEOUT_MS
 | Chunking | `chunker.test.js`, `processing.test.js` |
 | Embeddings | `embedding.service.test.js`, `ollama.client.test.js`, `vector.test.js`, `processing.test.js` |
 | Vector storage and retrieval | `search.service.test.js`, `search.test.js`, `integration/chunks.integration.test.js` |
-| Question answering endpoint | `query.test.js`, `query.service.test.js`, `prompt.test.js` |
+| Question answering endpoint (including cancelling and the limit on simultaneous questions) | `query.test.js`, `query.service.test.js`, `prompt.test.js`, `concurrencyLimit.test.js`, `ollama.client.test.js` |
+| Host check, network exposure | `hostGuard.test.js`, `app.test.js`; the end-to-end check |
 | Statistics and AI health | `stats.test.js`, `aiHealth.test.js` |
 | Error handling, no leaked internals | `app.test.js`, `middleware.test.js`, and the error cases in each endpoint test |
 

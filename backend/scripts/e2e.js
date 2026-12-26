@@ -12,6 +12,8 @@
 //   E2E_TIMEOUT_MS   wait for embedding to finish  default 180000
 //   E2E_URL          a public web page to also save and re-save (checks fetching and duplicates)
 
+import http from 'node:http';
+
 const API = (process.env.E2E_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
 const TIMEOUT_MS = Number(process.env.E2E_TIMEOUT_MS || 180000);
 const PAGE_URL = process.env.E2E_URL || '';
@@ -144,6 +146,40 @@ async function main() {
   });
   await check('an empty question is refused (400)', async () => {
     expectCleanError(await call('POST', '/query', { question: '' }), 400, 'VALIDATION_ERROR');
+  });
+  await check('security headers are set and the framework is not advertised', async () => {
+    const res = await fetch(`${API}/health`);
+    expect(!res.headers.get('x-powered-by'), 'X-Powered-By is present');
+    expect(res.headers.get('x-content-type-options') === 'nosniff', 'X-Content-Type-Options is missing');
+    expect(res.headers.get('content-security-policy'), 'Content-Security-Policy is missing');
+    expect(res.headers.get('x-request-id'), 'X-Request-Id is missing');
+  });
+  await check('another website is not allowed to read the API (CORS)', async () => {
+    const res = await fetch(`${API}/health`, { headers: { Origin: 'http://evil.example' } });
+    const allowed = res.headers.get('access-control-allow-origin');
+    expect(allowed !== 'http://evil.example' && allowed !== '*', `the API allows ${allowed}`);
+  });
+  await check('a request that names another website in its Host header is refused (DNS rebinding)', async () => {
+    // fetch() does not let a script choose the Host header, so this uses the http module.
+    const url = new URL(API);
+    const result = await new Promise((resolve, reject) => {
+      const req = http.request(
+        { hostname: url.hostname, port: url.port || 80, path: '/items', headers: { Host: 'evil.example' } },
+        (res) => {
+          let text = '';
+          res.on('data', (chunk) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, text }));
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(result.status === 403, `expected 403, got ${result.status}`);
+    expect(JSON.parse(result.text).error.code === 'HOST_NOT_ALLOWED', `unexpected body ${result.text}`);
+  });
+  await check('a request body over the size limit is refused (413)', async () => {
+    const res = await call('POST', '/ingest', { type: 'note', content: 'a'.repeat(1300000) });
+    expectCleanError(res, 413, 'PAYLOAD_TOO_LARGE');
   });
   await check('an unknown route gives a clean 404', async () => {
     expectCleanError(await call('GET', '/definitely-not-a-route'), 404, 'NOT_FOUND');

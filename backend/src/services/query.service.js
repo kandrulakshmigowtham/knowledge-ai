@@ -17,7 +17,8 @@ const notEnough = () => ({ answer: NOT_ENOUGH_MESSAGE, answered: false, sources:
 //   2. if none are relevant, say so WITHOUT asking the model, which would only invent an answer
 //   3. otherwise ask the model to answer from those chunks only, citing them as [1], [2], ...
 //   4. return the answer with the sources it was based on; `cited` marks the ones it used
-export async function answerQuestion(question, { limit = limits.queryContextChunks } = {}) {
+// `signal` stops the model call when the person gives up on the question.
+export async function answerQuestion(question, { limit = limits.queryContextChunks, signal } = {}) {
   const startedAt = Date.now();
   const matches = await searchKnowledge(question, { limit });
 
@@ -26,7 +27,7 @@ export async function answerQuestion(question, { limit = limits.queryContextChun
     return notEnough();
   }
 
-  const reply = await chatService.complete(buildMessages(question, matches));
+  const reply = await chatService.complete(buildMessages(question, matches), { signal });
 
   if (isNotEnoughInformation(reply)) {
     logger.info({ retrieved: matches.length, answered: false, ms: Date.now() - startedAt }, 'Model found no answer in the sources');

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 
 vi.mock('../src/services/query.service.js', () => ({
@@ -34,13 +34,16 @@ describe('POST /query', () => {
   it('trims the question and uses the default number of sources', async () => {
     await post({ question: '  spaced out  ' });
 
-    expect(answerQuestion).toHaveBeenCalledWith('spaced out', { limit: limits.queryContextChunks });
+    expect(answerQuestion).toHaveBeenCalledWith('spaced out', {
+      limit: limits.queryContextChunks,
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('passes a custom number of sources', async () => {
     await post({ question: 'q', limit: 3 });
 
-    expect(answerQuestion).toHaveBeenCalledWith('q', { limit: 3 });
+    expect(answerQuestion).toHaveBeenCalledWith('q', { limit: 3, signal: expect.any(AbortSignal) });
   });
 
   it('returns 200 with answered: false when nothing relevant was found', async () => {
@@ -103,3 +106,126 @@ describe('POST /query', () => {
     expect((await request(app).get('/query?question=hi')).status).toBe(404);
   });
 });
+
+describe('POST /query: leaving early and being busy', () => {
+  let server;
+  let base;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    server = await new Promise((resolve) => {
+      const instance = createApp().listen(0, () => resolve(instance));
+    });
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const ask = (signal) =>
+    fetch(`${base}/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'slow question' }),
+      signal,
+    });
+
+  // A model call that never finishes by itself, but notices when it is cancelled.
+  function hangUntilCancelled() {
+    let seenSignal;
+    let started;
+    const startedPromise = new Promise((resolve) => (started = resolve));
+    answerQuestion.mockImplementation((_question, { signal }) => {
+      seenSignal = signal;
+      started();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('cancelled')));
+      });
+    });
+    return { started: startedPromise, signal: () => seenSignal };
+  }
+
+  it('cancels the model call when the client disconnects', async () => {
+    const call = hangUntilCancelled();
+    const controller = new AbortController();
+    const pending = ask(controller.signal).catch(() => 'aborted');
+
+    await call.started;
+    expect(call.signal().aborted).toBe(false);
+    controller.abort();
+    await pending;
+
+    await vi.waitFor(() => expect(call.signal().aborted).toBe(true));
+  });
+
+  it('does not cancel anything when the answer is delivered', async () => {
+    let seenSignal;
+    answerQuestion.mockImplementation(async (_q, { signal }) => {
+      seenSignal = signal;
+      return { answer: 'ok [1].', answered: true, sources: [] };
+    });
+
+    const res = await ask();
+    await res.json();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(res.status).toBe(200);
+    expect(seenSignal.aborted).toBe(false);
+  });
+
+  it('turns away a third question while two are still running, and accepts one again afterwards', async () => {
+    const waiting = [];
+    answerQuestion.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+    const done = { answer: 'ok [1].', answered: true, sources: [] };
+
+    const first = ask();
+    const second = ask();
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+
+    const third = await ask();
+    const body = await third.json();
+    expect(third.status).toBe(429);
+    expect(body.error.code).toBe('ASSISTANT_BUSY');
+    expect(JSON.stringify(body)).not.toMatch(/stack|node_modules/);
+
+    waiting[0](done);
+    expect((await first).status).toBe(200);
+
+    answerQuestion.mockResolvedValue(done);
+    const fourth = await ask();
+    expect(fourth.status).toBe(200);
+
+    waiting[1](done);
+    await second;
+  });
+
+  it('frees the place of a question that the client abandoned', async () => {
+    hangUntilCancelled();
+    const controllers = [new AbortController(), new AbortController()];
+    const pending = controllers.map((c) => ask(c.signal).catch(() => 'aborted'));
+    await vi.waitFor(() => expect(answerQuestion).toHaveBeenCalledTimes(2));
+
+    controllers.forEach((c) => c.abort());
+    await Promise.all(pending);
+    answerQuestion.mockResolvedValue({ answer: 'ok [1].', answered: true, sources: [] });
+
+    await vi.waitFor(async () => expect((await ask()).status).toBe(200));
+  });
+
+  it('does not count a request that fails validation', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      const res = await fetch(`${base}/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: '' }),
+      });
+      expect(res.status).toBe(400);
+    }
+    answerQuestion.mockResolvedValue({ answer: 'ok [1].', answered: true, sources: [] });
+
+    expect((await ask()).status).toBe(200);
+  });
+});
+
